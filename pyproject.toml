@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pulmoscan"
+version = "1.0.0"
+description = "Hardware-aware CNN optimization (98.46% FLOP cut, depthwise separable + ONNX-safe channels_last) and sub-millisecond FP16 ONNX Runtime clinical radiology deployment"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [{name = "Amit Kumar", email = "kenseiamit@gmail.com"}]
+dependencies = [
+  "torch>=2.1.0,<3.0.0",
+  "torchvision>=0.16.0,<1.0.0",
+  "numpy>=1.24.0",
+  "onnx>=1.16.0",
+  "onnxruntime>=1.18.0",
+  "pyyaml>=6.0",
+  "matplotlib>=3.7.0",
+  "tqdm>=4.66.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0.0",
+]
+
+[project.scripts]
+pulmoscan = "pulmoscan.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
