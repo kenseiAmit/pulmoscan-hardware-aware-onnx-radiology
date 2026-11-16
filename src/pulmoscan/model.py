@@ -301,3 +301,252 @@ def count_parameters_by_type(model: nn.Module) -> Dict[str, int]:
         >>> param_counts = count_parameters_by_type(model)
         >>> print(f"Convolution parameters: {param_counts['conv2d']:,}")
         >>> print(f"Linear parameters: {param_counts['linear']:,}")
+    """
+    param_counts = {
+        'conv2d': 0,      # Convolutional layers - feature extraction
+        'linear': 0,      # Linear layers - classification
+        'batchnorm': 0,   # Normalization layers - training stability
+        'other': 0        # Miscellaneous layers
+    }
+    
+    # Count parameters by layer type for optimization targeting
+    for module in model.modules():
+        params = sum(p.numel() for p in module.parameters(recurse=False))
+        
+        if isinstance(module, nn.Conv2d):
+            param_counts['conv2d'] += params
+        elif isinstance(module, nn.Linear):
+            param_counts['linear'] += params
+        elif isinstance(module, (nn.BatchNorm2d, nn.GroupNorm, nn.LayerNorm)):
+            param_counts['batchnorm'] += params
+        elif params > 0:
+            param_counts['other'] += params
+    
+    return param_counts
+
+
+def train_baseline_model(model: ResNetBaseline, train_loader, val_loader, device: str, 
+                        config: Dict[str, Any], save_path: str = '../results/best_baseline_model.pth') -> Tuple[ResNetBaseline, Dict[str, list]]:
+    """
+    Train the baseline model with clinical-focused monitoring and optimization.
+    
+    Implements comprehensive training procedure with early stopping, learning rate
+    scheduling, and clinical performance monitoring. Designed for medical imaging
+    applications where model reliability and generalization are critical.
+    
+    Args:
+        model: ResNetBaseline model to train
+        train_loader: Training data loader with medical images
+        val_loader: Validation data loader for performance monitoring
+        device: Training device ('cuda' or 'cpu')
+        config: Training configuration dictionary containing:
+            - num_epochs: Maximum training epochs
+            - learning_rate: Initial learning rate
+            - weight_decay: L2 regularization strength
+            - lr_step_size: Learning rate decay schedule
+            - patience: Early stopping patience for clinical reliability
+        save_path: Path to save best model for deployment
+        
+    Returns:
+        Tuple containing:
+            - Trained model with best validation performance
+            - Training history dictionary with metrics for analysis
+    
+    Note:
+        Early stopping based on validation accuracy ensures clinical reliability
+        and prevents overfitting to training data. Essential for medical imaging
+        where generalization to unseen cases is critical.
+        
+    Example:
+        >>> model = create_baseline_model()
+        >>> config = {
+        ...     'num_epochs': 50,
+        ...     'learning_rate': 0.001,
+        ...     'weight_decay': 0.01,
+        ...     'patience': 10
+        ... }
+        >>> trained_model, history = train_baseline_model(
+        ...     model, train_loader, val_loader, 'cuda', config
+        ... )
+    """
+    print(f"Starting baseline model training for pneumonia detection...")
+    print(f"   Config: {config['num_epochs']} epochs, lr={config['learning_rate']}, wd={config['weight_decay']}")
+    
+    # Setup training components optimized for medical imaging
+    criterion = nn.CrossEntropyLoss()  # Standard for binary classification
+    optimizer = torch.optim.AdamW(
+        model.parameters(), 
+        lr=config['learning_rate'],
+        weight_decay=config['weight_decay']  # L2 regularization for generalization
+    )
+
+    # Learning rate scheduler for training stability
+    scheduler = torch.optim.lr_scheduler.StepLR(
+        optimizer, 
+        step_size=config['lr_step_size'], 
+        gamma=0.1
+    )
+
+    # Training history tracking for analysis and monitoring
+    history = {
+        'train_loss': [], 'val_loss': [],
+        'train_acc': [], 'val_acc': [], 'lr': []
+    }
+    
+    # Early stopping for clinical reliability
+    best_val_acc = 0.0
+    patience_counter = 0
+    
+    # Main training loop with comprehensive monitoring
+    for epoch in range(config['num_epochs']):
+        # Training phase with gradient updates
+        model.train()
+        train_loss, train_correct, train_total = 0.0, 0, 0
+        
+        # Progress tracking for training monitoring
+        train_pbar = tqdm.tqdm(train_loader, desc=f'Epoch {epoch+1}/{config["num_epochs"]} [Train]', 
+                              leave=False, ncols=100)
+        
+        for batch_idx, (data, target) in enumerate(train_pbar):
+            # Move data to training device
+            data = data.to(device, memory_format=config.get('memory_format', torch.preserve_format))
+            target = target.to(device)
+
+            # Convert binary labels to class indices for CrossEntropyLoss
+            if target.dim() > 1 and target.size(1) == 1:
+                target = target.squeeze(1).long()
+            
+            # Forward pass and loss calculation
+            optimizer.zero_grad()
+            output = model(data)
+            loss = criterion(output, target)
+            loss.backward()
+            
+            # Gradient clipping for training stability
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+            
+            optimizer.step()
+
+            # Training statistics tracking
+            train_loss += loss.item()
+            pred = output.argmax(dim=1)
+            train_correct += pred.eq(target).sum().item()
+            train_total += target.size(0)
+            
+            # Real-time progress monitoring
+            current_acc = 100. * train_correct / train_total
+            train_pbar.set_postfix({'Loss': f'{loss.item():.3f}', 'Acc': f'{current_acc:.1f}%'})
+        
+        # Validation phase for performance monitoring
+        model.eval()
+        val_loss, val_correct, val_total = 0.0, 0, 0
+        
+        val_pbar = tqdm.tqdm(val_loader, desc=f'Epoch {epoch+1}/{config["num_epochs"]} [Val]', 
+                            leave=False, ncols=100)
+        
+        with torch.no_grad():
+            for data, target in val_pbar:
+                data, target = data.to(device), target.to(device)
+                
+                if target.dim() > 1 and target.size(1) == 1:
+                    target = target.squeeze(1).long()
+                
+                output = model(data)
+                val_loss += criterion(output, target).item()
+                pred = output.argmax(dim=1)
+                val_correct += pred.eq(target).sum().item()
+                val_total += target.size(0)
+                
+                # Real-time validation monitoring
+                current_acc = 100. * val_correct / val_total
+                val_pbar.set_postfix({'Loss': f'{val_loss/(val_pbar.n+1):.3f}', 'Acc': f'{current_acc:.1f}%'})
+            
+        # Calculate epoch performance metrics
+        train_acc = 100. * train_correct / train_total
+        val_acc = 100. * val_correct / val_total
+        train_loss /= len(train_loader)
+        val_loss /= len(val_loader)
+        current_lr = optimizer.param_groups[0]['lr']
+        
+        # Update training history for analysis
+        history['train_loss'].append(train_loss)
+        history['val_loss'].append(val_loss)
+        history['train_acc'].append(train_acc)
+        history['val_acc'].append(val_acc)
+        history['lr'].append(current_lr)
+        
+        # Learning rate scheduling
+        scheduler.step()
+
+        # Comprehensive epoch summary
+        print(f"   Epoch {epoch+1:2d}: Train Acc {train_acc:5.1f}% | "
+              f"Val Acc {val_acc:5.1f}% | Train Loss {train_loss:.4f} | "
+              f"Val Loss {val_loss:.4f} | LR {current_lr:.6f}")
+        
+        # Early stopping with validation improvement tracking
+        if val_acc > best_val_acc:
+            best_val_acc = val_acc
+            patience_counter = 0
+            # Save best model for clinical deployment
+            torch.save(model.state_dict(), save_path)
+            print(f"      New best model saved (Val Acc: {val_acc:.1f}%)")
+        else:
+            patience_counter += 1
+            if patience_counter >= config['patience']:
+                print(f"     Early stopping triggered after {epoch+1} epochs "
+                      f"(patience: {config['patience']})")
+                break
+    
+    # Load best model for deployment
+    model.load_state_dict(torch.load(save_path))
+    
+    print(f"Training completed! Best validation accuracy: {best_val_acc:.2f}%")
+    return model, history
+
+
+def plot_training_history(history: Dict[str, list]) -> None:
+    """
+    Visualize training progress with loss and accuracy curves.
+    
+    Creates comprehensive training visualization for analysis and reporting.
+    Essential for understanding model convergence and identifying potential
+    training issues in medical imaging applications.
+    
+    Args:
+        history: Training history dictionary from train_baseline_model()
+        
+    Example:
+        >>> model, history = train_baseline_model(model, train_loader, val_loader, device, config)
+        >>> plot_training_history(history)
+    """
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 5))
+    
+    epochs = range(1, len(history['train_loss']) + 1)
+    
+    # Loss progression analysis
+    ax1.plot(epochs, history['train_loss'], 'b-', label='Training Loss', linewidth=2)
+    ax1.plot(epochs, history['val_loss'], 'r-', label='Validation Loss', linewidth=2)
+    ax1.set_title('Training and Validation Loss', fontweight='bold')
+    ax1.set_xlabel('Epoch')
+    ax1.set_ylabel('Loss')
+    ax1.legend()
+    ax1.grid(True, alpha=0.3)
+    
+    # Accuracy progression analysis
+    ax2.plot(epochs, history['train_acc'], 'b-', label='Training Accuracy', linewidth=2)
+    ax2.plot(epochs, history['val_acc'], 'r-', label='Validation Accuracy', linewidth=2)
+    ax2.set_title('Training and Validation Accuracy', fontweight='bold')
+    ax2.set_xlabel('Epoch')
+    ax2.set_ylabel('Accuracy (%)')
+    ax2.legend()
+    ax2.grid(True, alpha=0.3)
+    
+    plt.tight_layout()
+    plt.show()
+    
+    # Training summary for clinical reporting
+    print(f"\nTraining Summary:")
+    print(f"   Best Validation Accuracy: {max(history['val_acc']):.1f}%")
+    print(f"   Total Epochs: {len(epochs)}")
+    print(f"   Final Training Accuracy: {history['train_acc'][-1]:.1f}%")
+    print(f"   Final Validation Accuracy: {history['val_acc'][-1]:.1f}%")
