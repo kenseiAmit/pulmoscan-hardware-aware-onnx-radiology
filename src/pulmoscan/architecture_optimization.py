@@ -296,3 +296,301 @@ def apply_interpolation_removal_optimization(model: nn.Module, native_size: int 
 def apply_depthwise_separable_optimization(
     model: nn.Module,
     layer_names: Optional[List[str]] = None,
+    min_channels: int = 16,
+    preserve_residuals: bool = True,
+) -> nn.Module:
+    """
+    Convert suitable Conv2d layers to DepthwiseSeparableConv2d for clinical efficiency.
+    """
+    optimized_model = copy.deepcopy(model)
+    replacements = 0
+
+    print("Applying depthwise separable convolution optimization...")
+
+    candidates: List[Tuple[str, nn.Conv2d]] = []
+    for name, module in optimized_model.named_modules():
+        if not isinstance(module, nn.Conv2d):
+            continue
+        if layer_names is not None and name not in layer_names:
+            continue
+        if preserve_residuals and "downsample" in name:
+            continue
+        if (
+            module.kernel_size[0] > 1
+            and module.groups == 1
+            and module.in_channels >= min_channels
+            and module.out_channels >= min_channels
+        ):
+            candidates.append((name, module))
+
+    for name, conv in candidates:
+        dw_block = DepthwiseSeparableConv2d(
+            in_channels=conv.in_channels,
+            out_channels=conv.out_channels,
+            kernel_size=conv.kernel_size,
+            stride=conv.stride,
+            padding=conv.padding,
+            dilation=conv.dilation,
+            bias=(conv.bias is not None),
+        )
+        _set_submodule(optimized_model, name, dw_block)
+        replacements += 1
+
+    if replacements > 0:
+        print(f"DEPTHWISE SEPARABLE completed: Successfully applied to layers with {replacements} replacements")
+    else:
+        print("WARNING: DEPTHWISE SEPARABLE not applied: No suitable layers found for replacement")
+
+    return optimized_model
+
+
+# --------------------------------------
+# GROUPED CONVOLUTION MODULES
+# --------------------------------------
+
+def apply_grouped_convolution_optimization(
+    model: nn.Module,
+    groups: int = 2,
+    min_channels: int = 32,
+    layer_names: Optional[List[str]] = None,
+    do_depthwise: Optional[bool] = False,
+) -> nn.Module:
+    """
+    Convert suitable Conv2d layers to grouped convolutions for parallel efficiency.
+    """
+    optimized_model = copy.deepcopy(model)
+    replacements = 0
+    skipped = 0
+
+    print(f"Applying grouped convolution optimization (groups={groups})...")
+
+    candidates: List[Tuple[str, nn.Conv2d]] = []
+    for name, module in optimized_model.named_modules():
+        if not isinstance(module, nn.Conv2d):
+            continue
+        if layer_names is not None and name not in layer_names:
+            continue
+        if module.kernel_size[0] <= 1 or module.groups != 1:
+            skipped += 1
+            continue
+
+        target_groups = module.in_channels if do_depthwise else groups
+        if (
+            module.in_channels >= min_channels
+            and module.out_channels >= min_channels
+            and module.in_channels % target_groups == 0
+            and module.out_channels % target_groups == 0
+        ):
+            candidates.append((name, module))
+        else:
+            skipped += 1
+
+    for name, conv in candidates:
+        target_groups = conv.in_channels if do_depthwise else groups
+        grouped_conv = nn.Conv2d(
+            in_channels=conv.in_channels,
+            out_channels=conv.out_channels,
+            kernel_size=conv.kernel_size,
+            stride=conv.stride,
+            padding=conv.padding,
+            dilation=conv.dilation,
+            groups=target_groups,
+            bias=(conv.bias is not None),
+        )
+        _set_submodule(optimized_model, name, grouped_conv)
+        replacements += 1
+
+    if replacements > 0:
+        print(f"GROUPED CONV completed: Successfully applied to layers with {replacements} replacements. Skipped {skipped} layers.")
+        print("\nDEPLOYMENT TIP: For some hardware (like NVIDIA GPUs), grouped convolutions may require specific memory formats (channels_last) and mixed precision to achieve maximum throughput.")
+    else:
+        print("WARNING: GROUPED CONV not applied: No suitable layers found for replacement")
+
+    return optimized_model
+
+
+# --------------------------------------
+# INVERTED RESIDUAL BLOCKS
+# --------------------------------------
+
+def apply_inverted_residual_optimization(
+    model: nn.Module,
+    target_layers: Optional[List[str]] = None,
+    expand_ratio: int = 6,
+) -> nn.Module:
+    """
+    Replace suitable BasicBlock modules with mobile-optimized InvertedResidualBlock.
+    """
+    optimized_model = copy.deepcopy(model)
+    replacements = 0
+
+    print("Applying mobile inverted residual optimization...")
+
+    candidates: List[Tuple[str, BasicBlock]] = []
+    for name, module in optimized_model.named_modules():
+        if isinstance(module, BasicBlock):
+            if target_layers is not None and not any(t in name for t in target_layers):
+                continue
+            candidates.append((name, module))
+
+    for name, block in candidates:
+        in_channels = block.conv1.in_channels
+        out_channels = block.conv2.out_channels
+        stride = block.stride
+        inv_block = InvertedResidualBlock(
+            in_channels=in_channels,
+            out_channels=out_channels,
+            stride=stride,
+            expand_ratio=expand_ratio,
+            downsample=copy.deepcopy(block.downsample) if block.downsample is not None else None,
+        )
+        _set_submodule(optimized_model, name, inv_block)
+        replacements += 1
+
+    if replacements > 0:
+        print(f"INVERTED RESIDUALS completed: Successfully applied to layers with {replacements} replacements")
+    else:
+        print("WARNING: INVERTED RESIDUALS not applied: No suitable layers found for replacement")
+
+    return optimized_model
+
+
+# --------------------------------------
+# LOW-RANK FACTORIZATION MODULES
+# --------------------------------------
+
+def apply_lowrank_factorization(
+    model: nn.Module,
+    min_params: int = 10_000,
+    rank_ratio: float = 0.25,
+) -> nn.Module:
+    """
+    Apply SVD-initialized low-rank factorization to large linear layers.
+    """
+    optimized_model = copy.deepcopy(model)
+    replacements = 0
+
+    print("Applying low-rank factorization optimization...")
+
+    candidates: List[Tuple[str, nn.Linear, int]] = []
+    for name, module in optimized_model.named_modules():
+        if isinstance(module, nn.Linear):
+            total_p = module.in_features * module.out_features
+            if total_p >= min_params:
+                rank = max(1, int(min(module.in_features, module.out_features) * rank_ratio))
+                if rank * (module.in_features + module.out_features) < total_p:
+                    candidates.append((name, module, rank))
+
+    for name, linear, rank in candidates:
+        _set_submodule(optimized_model, name, LowRankLinear(linear, rank))
+        replacements += 1
+
+    if replacements > 0:
+        print(f"LOW RANK FACTORIZATION completed: Successfully applied to layers with {replacements} replacements")
+    else:
+        print("WARNING: LOW RANK FACTORIZATION not applied: No suitable layers found for replacement")
+
+    return optimized_model
+
+
+# --------------------------------------
+# CHANNEL OPTIMIZATION FUNCTIONS
+# --------------------------------------
+
+def _channels_last_pre_hook(_module: nn.Module, inputs: Tuple[Any, ...]) -> Tuple[Any, ...]:
+    """Convert 4D NCHW input tensors to channels_last (NHWC) at runtime (skipped during ONNX export)."""
+    if inputs and isinstance(inputs[0], torch.Tensor) and inputs[0].dim() == 4:
+        if not torch.onnx.is_in_onnx_export():
+            return (inputs[0].to(memory_format=torch.channels_last),) + inputs[1:]
+    return inputs
+
+
+def apply_channel_optimization(
+    model: nn.Module,
+    enable_channels_last: bool = True,
+    enable_inplace_relu: bool = True,
+) -> nn.Module:
+    """
+    Apply channel-level optimizations (channels_last NHWC memory layout + in-place ReLU).
+    """
+    optimized_model = copy.deepcopy(model)
+
+    print("Applying channel-level hardware optimizations...")
+
+    inplace_count = 0
+    if enable_inplace_relu:
+        for module in optimized_model.modules():
+            if isinstance(module, (nn.ReLU, nn.ReLU6)) and not module.inplace:
+                module.inplace = True
+                inplace_count += 1
+
+    if enable_channels_last:
+        optimized_model = optimized_model.to(memory_format=torch.channels_last)
+        optimized_model._channels_last_enabled = True
+        optimized_model.register_forward_pre_hook(_channels_last_pre_hook)
+
+    print(f"CHANNEL OPTIMIZATION completed (inplace_relu={inplace_count}, channels_last={enable_channels_last})")
+    return optimized_model
+
+
+# --------------------------------------
+# PARAMETER SHARING FUNCTIONS
+# --------------------------------------
+
+def apply_parameter_sharing(
+    model: nn.Module,
+    sharing_groups: Optional[List[List[str]]] = None,
+    layer_types: Optional[List[Type[nn.Module]]] = None,
+) -> nn.Module:
+    """
+    Apply parameter sharing between layers with identical weight shapes.
+    """
+    if layer_types is None:
+        layer_types = [nn.Conv2d]
+
+    optimized_model = copy.deepcopy(model)
+    total_shared = 0
+    total_parameters_shared = 0
+
+    print("Applying parameter sharing optimization...")
+
+    module_map = dict(optimized_model.named_modules())
+
+    if sharing_groups is None:
+        groups_by_sig: Dict[Tuple[Any, ...], List[nn.Module]] = {}
+        for _, module in optimized_model.named_modules():
+            if any(isinstance(module, t) for t in layer_types):
+                sig = (
+                    type(module),
+                    tuple(module.weight.shape),
+                    getattr(module, "stride", None),
+                    getattr(module, "padding", None),
+                    getattr(module, "groups", None),
+                )
+                groups_by_sig.setdefault(sig, []).append(module)
+        resolved_groups = [grp for grp in groups_by_sig.values() if len(grp) > 1]
+    else:
+        resolved_groups = []
+        for names in sharing_groups:
+            grp = [module_map[n] for n in names if n in module_map]
+            if len(grp) > 1:
+                resolved_groups.append(grp)
+
+    for grp in resolved_groups:
+        master = grp[0]
+        for target in grp[1:]:
+            if target.weight.shape == master.weight.shape:
+                target.weight = master.weight
+                total_shared += 1
+                total_parameters_shared += master.weight.numel()
+                if master.bias is not None and target.bias is not None and target.bias.shape == master.bias.shape:
+                    target.bias = master.bias
+                    total_parameters_shared += master.bias.numel()
+
+    if total_shared > 0:
+        print(f"PARAMETER SHARING completed - Successfully shared parameters for {total_shared} layers")
+        print(f"   Total parameters shared: {total_parameters_shared:,}")
+    else:
+        print("WARNING: PARAMETER SHARING failed - No suitable layer groups found for optimization")
+
+    return optimized_model
