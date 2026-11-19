@@ -354,3 +354,359 @@ class PerformanceProfiler:
             
         Returns:
             Dictionary containing:
+                - operation_breakdown: Percentage breakdown by operation category
+                - total_time_us: Total profiled time in microseconds
+                - profiler_data: Raw PyTorch profiler object for detailed analysis
+        
+        Example:
+            >>> profiler = PerformanceProfiler()
+            >>> results = profiler.profile_with_pytorch_profiler(model, input_tensor)
+            >>> ops = results['operation_breakdown']
+            >>> print(f"Convolution: {ops.get('convolution_ops', 0):.1f}%")
+        """
+        # Configure profiler activities based on available hardware
+        activities = [torch.profiler.ProfilerActivity.CPU]
+        if self.is_cuda:
+            activities.append(torch.profiler.ProfilerActivity.CUDA)
+        
+        model.eval()
+
+        try:
+            # Start comprehensive profiling with optimized settings
+            with torch.profiler.profile(
+                activities=activities,
+                record_shapes=False,     # Disable to reduce overhead
+                profile_memory=False,    # Keep simple to avoid overhead
+                with_stack=False,        # Disable stack traces for performance
+                with_flops=False         # Disable FLOP counting for cleaner results
+            ) as prof:
+                # Warmup phase - critical for stable performance
+                with torch.no_grad():
+                    for _ in range(3):
+                        _ = call_model(model, input_tensor, self.use_amp)
+                        if self.is_cuda:
+                            torch.cuda.synchronize()
+                
+                # Actual profiling measurements
+                with torch.no_grad():
+                    for _ in range(num_steps):
+                        if self.is_cuda:
+                            torch.cuda.synchronize()
+                        _ = call_model(model, input_tensor, self.use_amp)
+                        if self.is_cuda:
+                            torch.cuda.synchronize()
+            
+            # Process operation breakdown for optimization insights
+            operation_times = {}
+            total_time = 0
+            
+            for event in prof.key_averages():
+                # Select appropriate time measurement based on device
+                if self.is_cuda and hasattr(event, 'cuda_time_total') and event.cuda_time_total > 0:
+                    event_time = event.cuda_time_total
+                else:
+                    event_time = event.cpu_time_total
+                
+                if event_time <= 0:
+                    continue
+                    
+                # Filter out profiling overhead operations
+                event_name = event.key.lower()
+                if any(skip in event_name for skip in ['memcpy', 'memset', 'sync', 'profiler']):
+                    continue
+                
+                # Categorize operation for optimization targeting
+                category = self._categorize_operation(event_name)
+                operation_times[category] = operation_times.get(category, 0) + event_time
+                total_time += event_time
+            
+            # Convert to percentages for relative analysis
+            operation_percentages = {}
+            if total_time > 0:
+                operation_percentages = {op: (time_us / total_time) * 100 
+                                    for op, time_us in operation_times.items()}
+            
+            return {
+                'operation_breakdown': operation_percentages,
+                'total_time_us': total_time,
+                'profiler_data': prof
+            }
+            
+        except Exception as e:
+            return {'error': f'PyTorch profiler failed: {str(e)}'}
+
+
+    def _categorize_operation(self, op_name: str) -> str:
+        """
+        Categorize PyTorch operations for optimization analysis.
+        
+        Groups low-level operations into high-level categories to identify
+        optimization opportunities and performance bottlenecks.
+        
+        Args:
+            op_name: PyTorch operation name from profiler
+            
+        Returns:
+            Operation category string for grouping and analysis
+        """
+        if not op_name:
+            return 'other_ops'
+        
+        op_name = op_name.lower()
+    
+        # Convolution operations - typically GPU-optimized
+        if any(conv in op_name for conv in ['conv2d', 'convolution', '_convolution', 'mkldnn_convolution', 
+                                           'depthwise', '_conv_depthwise2d', 'conv_depthwise2d_forward_kernel']):
+            return 'convolution_ops'
+        
+        # Normalization operations - important for training stability
+        elif any(norm in op_name for norm in ['batch_norm', 'layer_norm', 'group_norm', 'bn_fw', 'bn_bw', 'cudnn::bn']):
+            return 'normalization_ops'
+        
+        # Pooling operations - spatial dimension reduction
+        elif any(pool in op_name for pool in ['pool', 'mean', 'avg', 'adaptive']):
+            return 'pooling_ops'
+        
+        # Matrix multiplication - benefits from specialized accelerators
+        elif any(mm in op_name for mm in ['addmm', 'mm', 'bmm', 'linear', 'splitkreduce_kernel']):
+            return 'matrix_multiply_ops'
+        
+        # Activation functions - element-wise operations
+        elif any(act in op_name for act in ['relu', 'gelu', 'swish', 'silu', 'sigmoid', 'add_', 'mul_', 'mul', 
+                                          'elementwise_kernel', 'cudafunctor_add', 'mulfunctor']):
+            return 'activation_ops'
+        
+        # Memory operations - potential data movement bottlenecks
+        elif any(mem in op_name for mem in ['copy', 'transpose', 'view', 'permute']):
+            return 'memory_ops'
+        
+        else:
+            return 'other_ops'
+
+    def profile_multiple_batch_sizes(self, model: nn.Module, input_shape: Tuple[int, ...], 
+                                    batch_sizes: List[int] = [1, 8, 16, 32, 64]) -> Dict[str, Any]:
+        """
+        Profile model performance across multiple batch sizes for optimal deployment configuration.
+        
+        Analyzes scaling behavior to identify optimal batch size for different deployment
+        scenarios (real-time vs. batch processing). Critical for clinical applications
+        where latency and throughput requirements vary.
+        
+        Args:
+            model: PyTorch model to profile
+            input_shape: Input tensor shape including batch dimension (batch, channels, height, width)
+            batch_sizes: List of batch sizes to test for optimization analysis
+            
+        Returns:
+            Dictionary with performance results for each batch size:
+                - 'batch_N': Results for batch size N with timing and memory analysis
+                - Includes error handling for out-of-memory conditions
+        
+        Note:
+            Testing stops at first OOM error to prevent crashes. Results help
+            determine optimal batch size for different deployment constraints.
+            
+        Example:
+            >>> profiler = PerformanceProfiler()
+            >>> results = profiler.profile_multiple_batch_sizes(
+            ...     model, (1, 3, 224, 224), [1, 4, 8, 16]
+            ... )
+            >>> for batch_size, result in results.items():
+            ...     if 'error' not in result:
+            ...         timing = result['timing']
+            ...         print(f"Batch {batch_size}: {timing['batch_efficiency']:.2f}x efficiency")
+        """
+        results = {}
+        model.eval()
+        
+        for batch_size in batch_sizes:
+            try:
+                # Create input tensor for current batch size
+                input_tensor = torch.randn(batch_size, *input_shape[1:]).to(self.device)
+                
+                # Profile timing performance
+                timing_result = self.profile_inference_time(model, input_tensor, num_runs=30, warmup_runs=5)
+                
+                # Profile memory usage if CUDA available
+                memory_result = {}
+                if self.is_cuda:
+                    memory_result = self.profile_memory_usage(model, input_tensor)
+                
+                results[f'batch_{batch_size}'] = {
+                    'timing': timing_result,
+                    'memory': memory_result
+                }
+                
+            except RuntimeError as e:
+                if "out of memory" in str(e).lower():
+                    results[f'batch_{batch_size}'] = {'error': 'OOM'}
+                    break  # Stop testing larger batch sizes
+                else:
+                    results[f'batch_{batch_size}'] = {'error': str(e)}
+        
+        return results
+
+
+@contextmanager
+def measure_time(operation_name: str) -> Iterator[None]:
+    """
+    Context manager for measuring and reporting operation execution time.
+    
+    Provides convenient timing measurement for code blocks with automatic
+    reporting. Useful for quick performance checks during development.
+    
+    Args:
+        operation_name: Descriptive name for the timed operation
+        
+    Yields:
+        None: Context for the timed operation
+        
+    Example:
+        >>> with measure_time("model inference"):
+        ...     output = model(input_tensor)
+        ⏱️ model inference took 15.23 ms
+    """
+    start_time = time.perf_counter()
+    yield
+    end_time = time.perf_counter()
+    print(f"⏱️ {operation_name} took {(end_time - start_time) * 1000:.2f} ms")
+
+
+def get_gpu_info() -> Dict[str, Any]:
+    """
+    Retrieve comprehensive GPU information for performance planning.
+    
+    Provides detailed hardware capabilities essential for optimization
+    decisions and deployment planning in clinical environments.
+    
+    Returns:
+        Dictionary containing:
+            - Hardware specifications (name, memory, compute capability)
+            - Feature support (Tensor Cores, mixed precision)
+            - Performance characteristics for optimization planning
+    
+    Note:
+        Tensor Core support (compute capability ≥ 7.0) enables significant
+        speedups with mixed precision training and inference.
+        
+    Example:
+        >>> gpu_info = get_gpu_info()
+        >>> if gpu_info.get('tensor_core_support'):
+        ...     print("Tensor Cores available - consider enabling AMP")
+    """
+    if not torch.cuda.is_available():
+        return {'error': 'CUDA not available'}
+    
+    try:
+        props = torch.cuda.get_device_properties(0)
+        
+        gpu_info = {
+            'name': props.name,
+            'memory_total_gb': props.total_memory / (1024**3),
+            'memory_total_mb': props.total_memory / (1024**2),
+            'compute_capability': f"{props.major}.{props.minor}",
+            'multi_processor_count': props.multi_processor_count,
+            'tensor_core_support': props.major >= 7,  # Volta and newer
+            'mixed_precision_support': props.major >= 7  # AMP compatibility
+        }
+        
+        return gpu_info
+        
+    except Exception as e:
+        return {'error': f'Failed to get GPU info: {str(e)}'}
+
+
+def check_environment() -> Dict[str, Any]:
+    """
+    Perform comprehensive environment compatibility check for profiling.
+    
+    Validates that the current environment supports all profiling features
+    and provides recommendations for optimal configuration.
+    
+    Returns:
+        Dictionary containing:
+            - Software versions and compatibility flags
+            - Hardware capabilities and availability
+            - System resources and configuration recommendations
+    
+    Note:
+        Ensures all required components are available before conducting
+        performance analysis. Critical for reproducible results.
+        
+    Example:
+        >>> env_info = check_environment()
+        >>> if not env_info['pytorch_compatible']:
+        ...     print("PyTorch version too old - upgrade recommended")
+        >>> if env_info['cuda_available'] and env_info['profiler_support']:
+        ...     print("Full GPU profiling available")
+    """
+    env_check = {
+        'pytorch_version': torch.__version__,
+        'cuda_available': torch.cuda.is_available(),
+        'python_version': sys.version.split()[0],
+        'platform': platform.platform()
+    }
+    
+    # Check PyTorch version compatibility
+    pytorch_major, pytorch_minor = map(int, torch.__version__.split('.')[:2])
+    env_check['pytorch_compatible'] = pytorch_major >= 1 and pytorch_minor >= 9
+    
+    # Check GPU capabilities and CUDA environment
+    if torch.cuda.is_available():
+        env_check.update({
+            'cuda_version': torch.version.cuda,
+            'cudnn_available': torch.backends.cudnn.is_available(),
+            'gpu_count': torch.cuda.device_count()
+        })
+        
+        # Verify profiler support for detailed analysis
+        try:
+            torch.profiler.ProfilerActivity.CUDA
+            env_check['profiler_support'] = True
+        except:
+            env_check['profiler_support'] = False
+    
+    # System resource information for batch size planning
+    env_check.update({
+        'system_memory_gb': psutil.virtual_memory().total / (1024**3),
+        'cpu_count': psutil.cpu_count()
+    })
+    
+    return env_check
+
+
+def call_model(model: nn.Module, input_tensor: torch.Tensor, use_amp: bool = False) -> torch.Tensor:
+    """
+    Execute model inference with optional Automatic Mixed Precision (AMP).
+
+    Provides a standardized interface for model inference with optional mixed precision
+    optimization for CUDA devices. Ensures proper evaluation mode and gradient context.
+
+    Args:
+        model: PyTorch model to execute
+        input_tensor: Input tensor for inference with shape (batch_size, channels, height, width)
+        use_amp: Whether to enable AMP for mixed precision inference. Only effective
+                when CUDA is available. Defaults to False.
+
+    Returns:
+        Model output tensor with shape (batch_size, num_classes)
+
+    Note:
+        AMP can significantly improve inference speed on modern GPUs with Tensor Cores
+        while maintaining numerical stability for most models.
+        
+    Example:
+        >>> model = create_baseline_model()
+        >>> input_tensor = torch.randn(1, 3, 224, 224)
+        >>> output = call_model(model, input_tensor, use_amp=True)
+    """
+    model.eval()
+    with torch.no_grad():
+        if use_amp and torch.cuda.is_available():
+            # Use automatic mixed precision for faster inference on supported hardware
+            with autocast():
+                output = model(input_tensor)
+        else:
+            # Standard FP32 inference
+            output = model(input_tensor)
+    return output
