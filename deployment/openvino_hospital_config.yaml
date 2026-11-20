@@ -1,0 +1,34 @@
+# openvino_hospital_config.yaml
+# PulmoScan Hospital Workstation Deployment Configuration
+
+model_optimization:
+  input_model: "pulmoscan_pneumonia_optimized.onnx"
+  target_device: "CPU"
+
+  # INT8 quantization unlocks VNNI/AVX-512 speedups on Intel hospital CPUs
+  precision: "INT8"
+
+  # Accuracy-aware optimization preserves >98% clinical sensitivity
+  optimization_level: "ACCURACY"
+
+  quantization:
+    enabled: true
+    calibration_dataset_size: 300
+
+deployment_config:
+  # Cap at 4 threads to avoid starving co-located hospital PACS/EHR services
+  cpu_threads: 4
+
+  # Strict <100MB memory pool per model instance for multi-tenant workstations
+  memory_pool_mb: 96
+
+  # Real-time single-patient chest X-ray inference
+  max_batch_size: 1
+
+  # Fail-safe SLA timeout for responsive clinical workflow
+  inference_timeout_ms: 50
+
+clinical_validation:
+  sensitivity_threshold: 98.0
+  validation_dataset_size: 624
+  comparison_baseline: "GPU_Triton_deployment"
