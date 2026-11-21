@@ -43,3 +43,12 @@
 | **Architecture SLAs vs Targets** | **ONNX Runtime FP16 Scaling** |
 | ![SLAs](docs/images/charts/nb02_fig05_cell39.png) | ![ONNX Scaling](docs/images/charts/nb03_fig01_cell19.png) |
 
+## Quickstart
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+pytest -v
+pulmoscan verify-onnx
+pulmoscan sla-report
+```
