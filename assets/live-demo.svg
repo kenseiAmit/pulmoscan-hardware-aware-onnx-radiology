@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 240" width="920" height="240">
+  <rect width="920" height="240" rx="14" fill="#0F172A" stroke="#334155"/>
+  <circle cx="24" cy="22" r="6" fill="#EF4444"/><circle cx="44" cy="22" r="6" fill="#F59E0B"/><circle cx="64" cy="22" r="6" fill="#10B981"/>
+  <text x="90" y="26" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="12">pulmoscan — FP16 ONNX verification &amp; SLA audit</text>
+  <g font-family="ui-monospace, monospace" font-size="12" fill="#E2E8F0">
+    <text x="24" y="60" fill="#38BDF8">$ pulmoscan verify-onnx</text>
+    <text x="24" y="84" fill="#A7F3D0">{"model_size_mb": 2.768, "precision": "FP16", "output_shape": [1, 2], "finite_logits": true}</text>
+    <text x="24" y="120" fill="#38BDF8">$ pulmoscan sla-report</text>
+    <text x="24" y="144">BS=1  |  0.828 ms (1,208.13 sps)  |  Peak GPU: 15.25 MB  |  Sensitivity: 98.97% (386 TP, 4 FN)</text>
+    <text x="24" y="166" fill="#34D399">BS=64 |  2.456 ms (26,056.39 sps) |  Peak ORT: 27,295.79 sps  |  5/5 Clinical SLAs: PASS</text>
+    <text x="24" y="200" fill="#38BDF8">$ pulmoscan inspect-openvino</text>
+    <text x="24" y="222" fill="#FBBF24">{"target_device": "CPU", "precision": "INT8", "cpu_threads": 4, "memory_pool_mb": 96}</text>
+  </g>
+</svg>
