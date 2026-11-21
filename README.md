@@ -25,3 +25,21 @@
 
 | Production SLA | Target | FP32 ResNet-18 Baseline | Champion PyTorch (Exp 7) | FP16 ONNX Runtime (`verify`) |
 | :--- | :---: | :---: | :---: | :---: |
+| **Memory Footprint** | `< 100 MB` | `330.5 MB` peak (`42.64 MB` wts) | `91.2 MB` peak (`5.53 MB` wts) | **`2.77 MB` (`15.25 MB` peak GPU)** |
+| **Single-Sample Latency (`BS=1`)** | `< 3.0 ms` | `2.91 ms` | `4.34 ms` | **`0.828 ms` (`1,208 sps`)** |
+| **Batch Throughput** | `> 2,000 sps` | `1,245 sps` (`BS=32`) | `7,218 sps` (`BS=32`) | **`27,295.79 sps` (`BS=64`)** |
+| **Compute Complexity** | `< 0.4 GFLOPs` | `1.8192 GFLOPs` | **`0.0281 GFLOPs (-98.46%)`** | **`0.0281 GFLOPs (-98.5%)`** |
+| **Clinical Sensitivity** | `> 98.0%` | `99.7%` | `99.0%` | **`98.97%` (`386 TP, 4 FN`)** |
+
+<p align="center">
+  <img src="assets/live-demo.svg" alt="PulmoScan CLI Trace" width="92%" />
+</p>
+
+## Empirical Visualizations
+
+| PneumoniaMNIST Radiograph Samples | Batch Size Latency & Throughput |
+| :---: | :---: |
+| ![PneumoniaMNIST Samples](docs/images/charts/nb01_fig02_cell11.png) | ![Batch Size Analysis](docs/images/charts/nb02_fig02_cell35.png) |
+| **Architecture SLAs vs Targets** | **ONNX Runtime FP16 Scaling** |
+| ![SLAs](docs/images/charts/nb02_fig05_cell39.png) | ![ONNX Scaling](docs/images/charts/nb03_fig01_cell19.png) |
+
