@@ -1,0 +1,42 @@
+{
+  "model_path": "deployment/model_repository/pulmoscan_pneumonia_prod/1/model.onnx",
+  "model_size_mb": 2.768,
+  "precision": "FP16",
+  "active_providers": [
+    "CUDAExecutionProvider",
+    "CPUExecutionProvider"
+  ],
+  "batch_benchmarks": {
+    "bs_1": {
+      "avg_latency_ms": 0.828,
+      "throughput_sps": 1208.13
+    },
+    "bs_32": {
+      "avg_latency_ms": 1.938,
+      "throughput_sps": 16512.63
+    },
+    "bs_64": {
+      "avg_latency_ms": 2.456,
+      "throughput_sps": 26056.39
+    }
+  },
+  "clinical_validation": {
+    "num_samples": 624,
+    "threshold": 0.5,
+    "sensitivity_pct": 98.97,
+    "specificity_pct": 65.81,
+    "accuracy_pct": 86.54,
+    "confusion_matrix": {
+      "tn": 154,
+      "fp": 80,
+      "fn": 4,
+      "tp": 386
+    }
+  },
+  "sla_checks": {
+    "memory_under_100mb": true,
+    "latency_under_3ms": true,
+    "throughput_over_2000sps": true,
+    "sensitivity_over_98pct": true
+  }
+}

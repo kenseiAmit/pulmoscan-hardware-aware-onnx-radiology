@@ -1,0 +1,136 @@
+[
+  {
+    "experiment": "Exp 1: Interpolation Removal",
+    "config": {
+      "interpolation_removal": "True"
+    },
+    "unique_params": 11177538,
+    "peak_memory_mb": 190.85,
+    "throughput_sps": 6847.2,
+    "latency_ms": 2.71,
+    "gflops_per_sample": 0.1485,
+    "flop_reduction_pct": 91.84,
+    "sensitivity_pct": 99.49,
+    "accuracy_pct": 85.1,
+    "threshold": 0.5,
+    "targets_met": 4
+  },
+  {
+    "experiment": "Exp 2: Depthwise Separable",
+    "config": {
+      "depthwise_separable": "True"
+    },
+    "unique_params": 1449986,
+    "peak_memory_mb": 286.67,
+    "throughput_sps": 1663.7,
+    "latency_ms": 4.06,
+    "gflops_per_sample": 0.3447,
+    "flop_reduction_pct": 81.05,
+    "sensitivity_pct": 97.95,
+    "accuracy_pct": 83.97,
+    "threshold": 0.3,
+    "targets_met": 1
+  },
+  {
+    "experiment": "Exp 3: Grouped Conv (g=4)",
+    "config": {
+      "grouped_conv": "True",
+      "groups": "4"
+    },
+    "unique_params": 2938434,
+    "peak_memory_mb": 298.96,
+    "throughput_sps": 1076.7,
+    "latency_ms": 2.95,
+    "gflops_per_sample": 0.5619,
+    "flop_reduction_pct": 69.11,
+    "sensitivity_pct": 99.74,
+    "accuracy_pct": 87.18,
+    "threshold": 0.5,
+    "targets_met": 2
+  },
+  {
+    "experiment": "Exp 4: Inverted Residuals",
+    "config": {
+      "inverted_residuals": "True"
+    },
+    "unique_params": 6078402,
+    "peak_memory_mb": 471.38,
+    "throughput_sps": 595.2,
+    "latency_ms": 3.237,
+    "gflops_per_sample": 1.3139,
+    "flop_reduction_pct": 27.77,
+    "sensitivity_pct": 99.49,
+    "accuracy_pct": 84.29,
+    "threshold": 0.5,
+    "targets_met": 1
+  },
+  {
+    "experiment": "Exp 5: Channel Optimization",
+    "config": {
+      "channel_optimization": "True"
+    },
+    "unique_params": 11177538,
+    "peak_memory_mb": 381.66,
+    "throughput_sps": 880.8,
+    "latency_ms": 2.976,
+    "gflops_per_sample": 1.8192,
+    "flop_reduction_pct": 0.0,
+    "sensitivity_pct": 100.0,
+    "accuracy_pct": 87.18,
+    "threshold": 0.5,
+    "targets_met": 2
+  },
+  {
+    "experiment": "Exp 6: Parameter Sharing",
+    "config": {
+      "parameter_sharing": "True"
+    },
+    "unique_params": 4873794,
+    "peak_memory_mb": 327.34,
+    "throughput_sps": 1239.1,
+    "latency_ms": 2.878,
+    "gflops_per_sample": 1.8192,
+    "flop_reduction_pct": 0.0,
+    "sensitivity_pct": 100.0,
+    "accuracy_pct": 85.58,
+    "threshold": 0.5,
+    "targets_met": 2
+  },
+  {
+    "experiment": "Exp 7: Interp + DW Sep + Channel Opt",
+    "config": {
+      "interpolation_removal": "True",
+      "depthwise_separable": "True",
+      "channel_optimization": "True"
+    },
+    "unique_params": 1449986,
+    "peak_memory_mb": 91.5,
+    "throughput_sps": 7568.4,
+    "latency_ms": 4.116,
+    "gflops_per_sample": 0.0281,
+    "flop_reduction_pct": 98.46,
+    "sensitivity_pct": 98.97,
+    "accuracy_pct": 84.94,
+    "threshold": 0.5,
+    "targets_met": 4
+  },
+  {
+    "experiment": "Exp 8: Interp + Grouped(4) + Channel Opt",
+    "config": {
+      "interpolation_removal": "True",
+      "grouped_conv": "True",
+      "groups": "4",
+      "channel_optimization": "True"
+    },
+    "unique_params": 2938434,
+    "peak_memory_mb": 104.51,
+    "throughput_sps": 9393.3,
+    "latency_ms": 2.895,
+    "gflops_per_sample": 0.0458,
+    "flop_reduction_pct": 97.48,
+    "sensitivity_pct": 99.49,
+    "accuracy_pct": 84.29,
+    "threshold": 0.5,
+    "targets_met": 4
+  }
+]
