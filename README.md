@@ -52,3 +52,8 @@ pytest -v
 pulmoscan verify-onnx
 pulmoscan sla-report
 ```
+
+
+### Additional Empirical Telemetry
+
+![8-Experiment Hardware-Aware Ablation: GFLOPs vs. Clinical Sensitivity](docs/images/charts/ablation_waterfall_gflops_sensitivity.png)
